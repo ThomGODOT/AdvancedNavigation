@@ -13,6 +13,7 @@
 #include <godot_cpp/core/math.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace godot;
@@ -177,6 +178,41 @@ void AdvancedAINavigator3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_look_ahead_corner_limit_deg", "degrees"), &AdvancedAINavigator3D::set_look_ahead_corner_limit_deg);
 	ClassDB::bind_method(D_METHOD("get_look_ahead_corner_limit_deg"), &AdvancedAINavigator3D::get_look_ahead_corner_limit_deg);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "look_ahead_corner_limit_deg", PROPERTY_HINT_RANGE, "5.0,90.0,1.0"), "set_look_ahead_corner_limit_deg", "get_look_ahead_corner_limit_deg");
+
+	ADD_GROUP("Speed-Aware Driving", "");
+	ClassDB::bind_method(D_METHOD("set_look_ahead_speed_factor", "value"), &AdvancedAINavigator3D::set_look_ahead_speed_factor);
+	ClassDB::bind_method(D_METHOD("get_look_ahead_speed_factor"), &AdvancedAINavigator3D::get_look_ahead_speed_factor);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "look_ahead_speed_factor", PROPERTY_HINT_RANGE, "0.0,3.0,0.05"), "set_look_ahead_speed_factor", "get_look_ahead_speed_factor");
+	ClassDB::bind_method(D_METHOD("set_look_ahead_max_distance", "value"), &AdvancedAINavigator3D::set_look_ahead_max_distance);
+	ClassDB::bind_method(D_METHOD("get_look_ahead_max_distance"), &AdvancedAINavigator3D::get_look_ahead_max_distance);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "look_ahead_max_distance", PROPERTY_HINT_RANGE, "0.0,100.0,0.5"), "set_look_ahead_max_distance", "get_look_ahead_max_distance");
+	ClassDB::bind_method(D_METHOD("set_corner_scan_distance", "value"), &AdvancedAINavigator3D::set_corner_scan_distance);
+	ClassDB::bind_method(D_METHOD("get_corner_scan_distance"), &AdvancedAINavigator3D::get_corner_scan_distance);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "corner_scan_distance", PROPERTY_HINT_RANGE, "0.0,150.0,1.0"), "set_corner_scan_distance", "get_corner_scan_distance");
+	ClassDB::bind_method(D_METHOD("set_corner_lateral_accel", "value"), &AdvancedAINavigator3D::set_corner_lateral_accel);
+	ClassDB::bind_method(D_METHOD("get_corner_lateral_accel"), &AdvancedAINavigator3D::get_corner_lateral_accel);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "corner_lateral_accel", PROPERTY_HINT_RANGE, "1.0,40.0,0.5"), "set_corner_lateral_accel", "get_corner_lateral_accel");
+	ClassDB::bind_method(D_METHOD("set_corner_brake_decel", "value"), &AdvancedAINavigator3D::set_corner_brake_decel);
+	ClassDB::bind_method(D_METHOD("get_corner_brake_decel"), &AdvancedAINavigator3D::get_corner_brake_decel);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "corner_brake_decel", PROPERTY_HINT_RANGE, "1.0,40.0,0.5"), "set_corner_brake_decel", "get_corner_brake_decel");
+	ClassDB::bind_method(D_METHOD("set_brake_output_enabled", "enable"), &AdvancedAINavigator3D::set_brake_output_enabled);
+	ClassDB::bind_method(D_METHOD("is_brake_output_enabled"), &AdvancedAINavigator3D::is_brake_output_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "brake_output_enabled"), "set_brake_output_enabled", "is_brake_output_enabled");
+	ClassDB::bind_method(D_METHOD("set_brake_speed_margin", "value"), &AdvancedAINavigator3D::set_brake_speed_margin);
+	ClassDB::bind_method(D_METHOD("get_brake_speed_margin"), &AdvancedAINavigator3D::get_brake_speed_margin);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "brake_speed_margin", PROPERTY_HINT_RANGE, "0.0,10.0,0.1"), "set_brake_speed_margin", "get_brake_speed_margin");
+	ClassDB::bind_method(D_METHOD("set_brake_range", "value"), &AdvancedAINavigator3D::set_brake_range);
+	ClassDB::bind_method(D_METHOD("get_brake_range"), &AdvancedAINavigator3D::get_brake_range);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "brake_range", PROPERTY_HINT_RANGE, "0.5,30.0,0.5"), "set_brake_range", "get_brake_range");
+	ClassDB::bind_method(D_METHOD("set_advance_on_plane_pass", "enable"), &AdvancedAINavigator3D::set_advance_on_plane_pass);
+	ClassDB::bind_method(D_METHOD("is_advance_on_plane_pass"), &AdvancedAINavigator3D::is_advance_on_plane_pass);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "advance_on_plane_pass"), "set_advance_on_plane_pass", "is_advance_on_plane_pass");
+	ClassDB::bind_method(D_METHOD("set_holding", "hold"), &AdvancedAINavigator3D::set_holding);
+	ClassDB::bind_method(D_METHOD("is_holding"), &AdvancedAINavigator3D::is_holding);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "holding"), "set_holding", "is_holding");
+	ClassDB::bind_method(D_METHOD("get_measured_speed"), &AdvancedAINavigator3D::get_measured_speed);
+	ClassDB::bind_method(D_METHOD("get_target_speed"), &AdvancedAINavigator3D::get_target_speed);
+	ClassDB::bind_method(D_METHOD("get_brake_hint"), &AdvancedAINavigator3D::get_brake_hint);
 
 	ADD_GROUP("Unreachable Targets", "");
 	ClassDB::bind_method(D_METHOD("set_unreachable_tolerance", "distance"), &AdvancedAINavigator3D::set_unreachable_tolerance);
@@ -580,9 +616,38 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 		}
 	}
 
-	if (!navigation_active) {
+	if (p_delta > 0.0) {
+		if (has_last_pos) {
+			Vector3 moved = current_pos - last_physics_pos;
+			moved.y = 0.0f;
+			const float inst_speed = moved.length() / static_cast<float>(p_delta);
+			measured_speed = Math::lerp(measured_speed, inst_speed, Math::clamp(10.0f * static_cast<float>(p_delta), 0.0f, 1.0f));
+		}
+		last_physics_pos = current_pos;
+		has_last_pos = true;
+	}
+
+	// Hold (grid / countdown): no hints, and the stuck detector is kept quiet so it can't fire on release.
+	if (holding) {
+		desired_velocity = Vector3();
+		steer_hint = 0.0f;
+		throttle_hint = 0.0f;
+		brake_hint = 1.0f;
+		target_speed = 0.0f;
+		stuck_anchor_pos = current_pos;
+		stuck_timer = 0.0;
+		recovery_reverse_timer = 0.0;
+		if (nav && agent_rid.is_valid() && avoidance_enabled) {
+			nav->agent_set_velocity(agent_rid, Vector3());
+		}
 		return;
-}
+	}
+
+	if (!navigation_active) {
+		brake_hint = 0.0f;
+		target_speed = 0.0f;
+		return;
+	}
 
 	// Periodic repath (handles dynamic targets & map updates cheaply).
 	repath_timer += p_delta;
@@ -605,7 +670,16 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 		Vector3 flat_delta = wp - current_pos;
 		flat_delta.y = 0.0f;
 
-		if (flat_delta.length() <= threshold) {
+		bool reached = flat_delta.length() <= threshold;
+		if (!reached && advance_on_plane_pass && current_waypoint_idx > 0 && current_waypoint_idx < current_path.size() - 1) {
+			Vector3 seg_dir = wp - current_path[current_waypoint_idx - 1];
+			seg_dir.y = 0.0f;
+			if (seg_dir.length_squared() > 0.0001f && (current_pos - wp).dot(seg_dir.normalized()) > 0.0f && flat_delta.length() <= threshold * 4.0f) {
+				reached = true;
+			}
+		}
+
+		if (reached) {
 			emit_signal("waypoint_reached", wp, current_waypoint_idx);
 
 			// Check if this waypoint enters a NavigationLink3D.
@@ -639,7 +713,9 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 
 	// Vehicle mode: aim at a point further along the path instead of the next waypoint.
 	if (steering_mode == STEERING_VEHICLE && look_ahead_distance > 0.01f && recovery_reverse_timer <= 0.0) {
-		Vector3 to_aim = _get_look_ahead_point(current_pos) - current_pos;
+		float aim_distance = look_ahead_distance + look_ahead_speed_factor * measured_speed;
+		aim_distance = std::min(aim_distance, std::max(look_ahead_distance, look_ahead_max_distance));
+		Vector3 to_aim = _get_look_ahead_point(current_pos, aim_distance) - current_pos;
 		to_aim.y = 0.0f;
 		if (to_aim.length_squared() > 0.0001f) {
 			raw_dir = to_aim.normalized();
@@ -697,6 +773,12 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 		}
 	}
 
+	// Braking before corners: limit speed so the vehicle can still make the next sharp turn on the path.
+	if (steering_mode == STEERING_VEHICLE && corner_scan_distance > 0.01f && max_speed > 0.01f) {
+		const float corner_limit = _get_corner_speed_limit(current_pos);
+		speed_scale = std::min(speed_scale, std::max(corner_limit / max_speed, 0.15f));
+	}
+
 	desired_velocity = steered_dir * (max_speed * speed_scale);
 
 	if (nav && agent_rid.is_valid() && avoidance_enabled) {
@@ -708,6 +790,17 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 	Vector3 hint_dir = (target_vel.length_squared() > 0.0001f) ? target_vel.normalized(): steered_dir;
 
 	_update_vehicle_hints(hint_dir, speed_scale);
+
+	target_speed = max_speed * speed_scale;
+	if (steering_mode == STEERING_VEHICLE) {
+		const float over = measured_speed - (target_speed + brake_speed_margin);
+		brake_hint = Math::clamp(over / std::max(brake_range, 0.01f), 0.0f, 1.0f);
+		if (brake_output_enabled && brake_hint > 0.0f && throttle_hint > 0.0f) {
+			throttle_hint = 0.0f;
+		}
+	} else {
+		brake_hint = 0.0f;
+	}
 
 	// Optional automatic movement if parent is a CharacterBody3D.
 	if (auto_move_parent_body) {
@@ -736,11 +829,11 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 	}
 }
 
-Vector3 AdvancedAINavigator3D::_get_look_ahead_point(const Vector3 &p_pos) const {
+Vector3 AdvancedAINavigator3D::_get_look_ahead_point(const Vector3 &p_pos, float p_distance) const {
 	// Walk along the path by look_ahead_distance, but stop at corners sharper than the limit.
 	const float cos_limit = std::cos(Math::deg_to_rad(look_ahead_corner_limit_deg));
 	Vector3 from = p_pos;
-	float remaining = look_ahead_distance;
+	float remaining = p_distance;
 
 	for (int32_t i = current_waypoint_idx; i < current_path.size(); ++i) {
 		const Vector3 to = current_path[i];
@@ -763,6 +856,42 @@ Vector3 AdvancedAINavigator3D::_get_look_ahead_point(const Vector3 &p_pos) const
 		from = to;
 	}
 	return current_path[current_path.size() - 1];
+}
+
+float AdvancedAINavigator3D::_get_corner_speed_limit(const Vector3 &p_pos) const {
+	// For every upcoming path vertex: corner speed = sqrt(lateral_accel * radius), then work backwards with
+	// the braking distance to get the speed we are allowed to carry right now.
+	float allowed = max_speed;
+	Vector3 from = p_pos;
+	float travelled = 0.0f;
+
+	for (int32_t i = current_waypoint_idx; i + 1 < current_path.size(); ++i) {
+		const Vector3 to = current_path[i];
+		Vector3 seg_in = to - from;
+		seg_in.y = 0.0f;
+		const float in_len = seg_in.length();
+		travelled += in_len;
+		if (travelled > corner_scan_distance) {
+			break;
+		}
+
+		Vector3 seg_out = current_path[i + 1] - to;
+		seg_out.y = 0.0f;
+		const float out_len = seg_out.length();
+
+		if (in_len > 0.0001f && out_len > 0.0001f) {
+			const float cos_a = Math::clamp(seg_in.dot(seg_out) / (in_len * out_len), -1.0f, 1.0f);
+			const float angle = std::acos(cos_a);
+			if (angle > 0.05f) {
+				const float radius = std::max(out_len / angle, 1.0f);
+				const float v_safe = std::sqrt(corner_lateral_accel * radius);
+				const float v_allowed = std::sqrt(v_safe * v_safe + 2.0f * corner_brake_decel * travelled);
+				allowed = std::min(allowed, v_allowed);
+			}
+		}
+		from = to;
+	}
+	return allowed;
 }
 
 void AdvancedAINavigator3D::_notify_path_failed(float p_gap) {

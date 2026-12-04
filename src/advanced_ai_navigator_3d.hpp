@@ -116,6 +116,24 @@ private:
 	float look_ahead_distance = 3.0f;
 	float look_ahead_corner_limit_deg = 40.0f;
 
+	// Speed-aware driving (all defaults keep the old behaviour)
+	float look_ahead_speed_factor = 0.0f;   // extra metres of look-ahead per m/s of speed
+	float look_ahead_max_distance = 40.0f;  // cap for the speed-scaled look-ahead
+	float corner_scan_distance = 0.0f;      // 0 = off. Metres of path scanned for upcoming corners
+	float corner_lateral_accel = 10.0f;     // m/s^2 the vehicle can pull in a corner (sets corner speed)
+	float corner_brake_decel = 12.0f;       // m/s^2 the vehicle can brake at (sets when to slow down)
+	bool brake_output_enabled = false;      // true = throttle_hint drops to 0 when over target speed
+	float brake_speed_margin = 1.5f;        // m/s over target speed before braking starts
+	float brake_range = 8.0f;               // m/s over target speed that gives full brake_hint
+	bool advance_on_plane_pass = false;     // count a waypoint as reached once the vehicle drives past it
+	bool holding = false;                   // true = stay put (grid / countdown), no hints, no stuck detection
+
+	float measured_speed = 0.0f;
+	float target_speed = 0.0f;
+	float brake_hint = 0.0f;                // 0..1, braking request for vehicle mode
+	Vector3 last_physics_pos = Vector3(0.0f, 0.0f, 0.0f);
+	bool has_last_pos = false;
+
 	// Unreachable targets
 	float unreachable_tolerance = 1.5f;
 	bool path_target_reachable = true;
@@ -132,7 +150,8 @@ private:
 	void _update_vehicle_hints(const Vector3 &p_move_dir, float p_speed_ratio);
 	void _update_stuck_detector(double p_delta, const Vector3 &p_pos);
 	void _cast_whiskers(const Vector3 &p_flat_dir, const TypedArray<RID> &p_exclude);
-	Vector3 _get_look_ahead_point(const Vector3 &p_pos) const;
+	Vector3 _get_look_ahead_point(const Vector3 &p_pos, float p_distance) const;
+	float _get_corner_speed_limit(const Vector3 &p_pos) const;
 	void _notify_path_failed(float p_gap);
 
 protected:
@@ -258,6 +277,31 @@ public:
 	void set_unreachable_tolerance(float p_dist) { unreachable_tolerance = p_dist; }
 	float get_unreachable_tolerance() const { return unreachable_tolerance; }
 	bool is_target_reachable() const { return path_target_reachable; }
+
+	// Speed-aware driving
+	void set_look_ahead_speed_factor(float p_value) { look_ahead_speed_factor = p_value; }
+	float get_look_ahead_speed_factor() const { return look_ahead_speed_factor; }
+	void set_look_ahead_max_distance(float p_value) { look_ahead_max_distance = p_value; }
+	float get_look_ahead_max_distance() const { return look_ahead_max_distance; }
+	void set_corner_scan_distance(float p_value) { corner_scan_distance = p_value; }
+	float get_corner_scan_distance() const { return corner_scan_distance; }
+	void set_corner_lateral_accel(float p_value) { corner_lateral_accel = p_value; }
+	float get_corner_lateral_accel() const { return corner_lateral_accel; }
+	void set_corner_brake_decel(float p_value) { corner_brake_decel = p_value; }
+	float get_corner_brake_decel() const { return corner_brake_decel; }
+	void set_brake_output_enabled(bool p_enable) { brake_output_enabled = p_enable; }
+	bool is_brake_output_enabled() const { return brake_output_enabled; }
+	void set_brake_speed_margin(float p_value) { brake_speed_margin = p_value; }
+	float get_brake_speed_margin() const { return brake_speed_margin; }
+	void set_brake_range(float p_value) { brake_range = p_value; }
+	float get_brake_range() const { return brake_range; }
+	void set_advance_on_plane_pass(bool p_enable) { advance_on_plane_pass = p_enable; }
+	bool is_advance_on_plane_pass() const { return advance_on_plane_pass; }
+	void set_holding(bool p_hold) { holding = p_hold; }
+	bool is_holding() const { return holding; }
+	float get_measured_speed() const { return measured_speed; }
+	float get_target_speed() const { return target_speed; }
+	float get_brake_hint() const { return brake_hint; }
 };
 
 } // namespace godot
