@@ -835,7 +835,7 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 			const float max_dev = Math::deg_to_rad(vehicle_avoid_max_deviation_deg);
 			if (angle > max_dev) {
 				const Vector3 limited_dir = want_dir.slerp(safe_dir, max_dev / angle).normalized();
-				const float excess = Math::clamp((angle - max_dev) / std::max(static_cast<float>(Math_PI) - max_dev, 0.01f), 0.0f, 1.0f);
+				const float excess = Math::clamp((angle - max_dev) / std::max(3.14159265f - max_dev, 0.01f), 0.0f, 1.0f);
 				target_vel = limited_dir * (safe_len * Math::lerp(1.0f, 0.4f, excess));
 			}
 		}
