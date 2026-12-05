@@ -134,6 +134,15 @@ private:
 	Vector3 last_physics_pos = Vector3(0.0f, 0.0f, 0.0f);
 	bool has_last_pos = false;
 
+	// Path quality, repath staggering and car-aware avoidance
+	float path_corner_clearance = 0.0f;     // metres sharp path corners are pushed away from the obstacle (0 = off)
+	float path_corner_rounding = 0.0f;      // metres of corner cutting on the pushed-out corner (0 = off)
+	float repath_jitter = 0.25f;            // +-fraction randomised on every repath so agents don't all repath in one frame
+	float repath_far_distance = 0.0f;       // 0 = off. Beyond this camera distance, repath less often
+	float repath_far_multiplier = 3.0f;
+	double next_repath_interval = 0.25;
+	float vehicle_avoid_max_deviation_deg = 0.0f; // 0 = off. Max angle crowd avoidance may bend a car's heading
+
 	// Unreachable targets
 	float unreachable_tolerance = 1.5f;
 	bool path_target_reachable = true;
@@ -152,6 +161,7 @@ private:
 	void _cast_whiskers(const Vector3 &p_flat_dir, const TypedArray<RID> &p_exclude);
 	Vector3 _get_look_ahead_point(const Vector3 &p_pos, float p_distance) const;
 	float _get_corner_speed_limit(const Vector3 &p_pos) const;
+	void _apply_path_clearance(PackedVector3Array &p_path, const RID &p_map);
 	void _notify_path_failed(float p_gap);
 
 protected:
@@ -302,6 +312,20 @@ public:
 	float get_measured_speed() const { return measured_speed; }
 	float get_target_speed() const { return target_speed; }
 	float get_brake_hint() const { return brake_hint; }
+
+	// Path quality & performance
+	void set_path_corner_clearance(float p_value) { path_corner_clearance = p_value; }
+	float get_path_corner_clearance() const { return path_corner_clearance; }
+	void set_path_corner_rounding(float p_value) { path_corner_rounding = p_value; }
+	float get_path_corner_rounding() const { return path_corner_rounding; }
+	void set_repath_jitter(float p_value) { repath_jitter = p_value; }
+	float get_repath_jitter() const { return repath_jitter; }
+	void set_repath_far_distance(float p_value) { repath_far_distance = p_value; }
+	float get_repath_far_distance() const { return repath_far_distance; }
+	void set_repath_far_multiplier(float p_value) { repath_far_multiplier = p_value; }
+	float get_repath_far_multiplier() const { return repath_far_multiplier; }
+	void set_vehicle_avoid_max_deviation_deg(float p_value) { vehicle_avoid_max_deviation_deg = p_value; }
+	float get_vehicle_avoid_max_deviation_deg() const { return vehicle_avoid_max_deviation_deg; }
 };
 
 } // namespace godot

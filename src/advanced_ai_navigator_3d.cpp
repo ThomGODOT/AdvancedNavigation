@@ -12,6 +12,7 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/math.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -179,6 +180,26 @@ void AdvancedAINavigator3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_look_ahead_corner_limit_deg"), &AdvancedAINavigator3D::get_look_ahead_corner_limit_deg);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "look_ahead_corner_limit_deg", PROPERTY_HINT_RANGE, "5.0,90.0,1.0"), "set_look_ahead_corner_limit_deg", "get_look_ahead_corner_limit_deg");
 
+	ADD_GROUP("Path Quality & Performance", "");
+	ClassDB::bind_method(D_METHOD("set_path_corner_clearance", "value"), &AdvancedAINavigator3D::set_path_corner_clearance);
+	ClassDB::bind_method(D_METHOD("get_path_corner_clearance"), &AdvancedAINavigator3D::get_path_corner_clearance);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "path_corner_clearance", PROPERTY_HINT_RANGE, "0.0,5.0,0.1"), "set_path_corner_clearance", "get_path_corner_clearance");
+	ClassDB::bind_method(D_METHOD("set_path_corner_rounding", "value"), &AdvancedAINavigator3D::set_path_corner_rounding);
+	ClassDB::bind_method(D_METHOD("get_path_corner_rounding"), &AdvancedAINavigator3D::get_path_corner_rounding);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "path_corner_rounding", PROPERTY_HINT_RANGE, "0.0,10.0,0.1"), "set_path_corner_rounding", "get_path_corner_rounding");
+	ClassDB::bind_method(D_METHOD("set_repath_jitter", "value"), &AdvancedAINavigator3D::set_repath_jitter);
+	ClassDB::bind_method(D_METHOD("get_repath_jitter"), &AdvancedAINavigator3D::get_repath_jitter);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "repath_jitter", PROPERTY_HINT_RANGE, "0.0,0.5,0.01"), "set_repath_jitter", "get_repath_jitter");
+	ClassDB::bind_method(D_METHOD("set_repath_far_distance", "value"), &AdvancedAINavigator3D::set_repath_far_distance);
+	ClassDB::bind_method(D_METHOD("get_repath_far_distance"), &AdvancedAINavigator3D::get_repath_far_distance);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "repath_far_distance", PROPERTY_HINT_RANGE, "0.0,300.0,1.0"), "set_repath_far_distance", "get_repath_far_distance");
+	ClassDB::bind_method(D_METHOD("set_repath_far_multiplier", "value"), &AdvancedAINavigator3D::set_repath_far_multiplier);
+	ClassDB::bind_method(D_METHOD("get_repath_far_multiplier"), &AdvancedAINavigator3D::get_repath_far_multiplier);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "repath_far_multiplier", PROPERTY_HINT_RANGE, "1.0,10.0,0.5"), "set_repath_far_multiplier", "get_repath_far_multiplier");
+	ClassDB::bind_method(D_METHOD("set_vehicle_avoid_max_deviation_deg", "value"), &AdvancedAINavigator3D::set_vehicle_avoid_max_deviation_deg);
+	ClassDB::bind_method(D_METHOD("get_vehicle_avoid_max_deviation_deg"), &AdvancedAINavigator3D::get_vehicle_avoid_max_deviation_deg);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vehicle_avoid_max_deviation_deg", PROPERTY_HINT_RANGE, "0.0,180.0,1.0"), "set_vehicle_avoid_max_deviation_deg", "get_vehicle_avoid_max_deviation_deg");
+
 	ADD_GROUP("Speed-Aware Driving", "");
 	ClassDB::bind_method(D_METHOD("set_look_ahead_speed_factor", "value"), &AdvancedAINavigator3D::set_look_ahead_speed_factor);
 	ClassDB::bind_method(D_METHOD("get_look_ahead_speed_factor"), &AdvancedAINavigator3D::get_look_ahead_speed_factor);
@@ -247,6 +268,10 @@ void AdvancedAINavigator3D::_ready() {
 	_create_server_agent();
 	stuck_anchor_pos = get_global_position();
 	whisker_phase = static_cast<uint32_t>(get_instance_id() % 16);
+	next_repath_interval = repath_interval;
+	if (repath_jitter > 0.0f) {
+		repath_timer = UtilityFunctions::randf() * repath_interval; // agents spawned together don't repath together
+	}
 }
 
 void AdvancedAINavigator3D::_create_server_agent() {
@@ -399,8 +424,10 @@ bool AdvancedAINavigator3D::force_repath() {
 	rvo_safe_velocity = Vector3();
 
 	current_path = query_result->get_path();
+	_apply_path_clearance(current_path, map_rid);
 	last_queried_target = target_position;
 	repath_timer = 0.0;
+	next_repath_interval = repath_interval * (1.0 + static_cast<double>(repath_jitter) * (UtilityFunctions::randf() * 2.0 - 1.0));
 	last_notified_link_idx = -1;
 
 	if (current_path.is_empty()) {
@@ -651,7 +678,15 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 
 	// Periodic repath (handles dynamic targets & map updates cheaply).
 	repath_timer += p_delta;
-	if (repath_timer >= repath_interval || current_path.is_empty()) {
+	double repath_due = next_repath_interval;
+	if (repath_far_distance > 0.0f) {
+		Viewport *lod_viewport = get_viewport();
+		Camera3D *lod_camera = lod_viewport ? lod_viewport->get_camera_3d() : nullptr;
+		if (lod_camera && lod_camera->get_global_position().distance_squared_to(current_pos) > repath_far_distance * repath_far_distance) {
+			repath_due *= static_cast<double>(repath_far_multiplier);
+		}
+	}
+	if (repath_timer >= repath_due || current_path.is_empty()) {
 		force_repath();
 	}
 
@@ -671,7 +706,7 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 		flat_delta.y = 0.0f;
 
 		bool reached = flat_delta.length() <= threshold;
-		if (!reached && advance_on_plane_pass && current_waypoint_idx > 0 && current_waypoint_idx < current_path.size() - 1) {
+		if (!reached && (advance_on_plane_pass || steering_mode == STEERING_VEHICLE) && current_waypoint_idx > 0 && current_waypoint_idx < current_path.size() - 1) {
 			Vector3 seg_dir = wp - current_path[current_waypoint_idx - 1];
 			seg_dir.y = 0.0f;
 			if (seg_dir.length_squared() > 0.0001f && (current_pos - wp).dot(seg_dir.normalized()) > 0.0f && flat_delta.length() <= threshold * 4.0f) {
@@ -787,6 +822,25 @@ void AdvancedAINavigator3D::_physics_process(double p_delta) {
 
 	Vector3 target_vel = (avoidance_enabled && has_rvo_velocity) ? rvo_safe_velocity : desired_velocity;
 
+	// Car-aware avoidance: a car can't sidestep or reverse like a walker, so limit how far crowd avoidance may bend
+	// its heading, and slow it down (instead of swerving) as the avoidance demand gets bigger.
+	if (steering_mode == STEERING_VEHICLE && avoidance_enabled && has_rvo_velocity && vehicle_avoid_max_deviation_deg > 0.01f) {
+		Vector3 want = Vector3(desired_velocity.x, 0.0f, desired_velocity.z);
+		Vector3 safe = Vector3(rvo_safe_velocity.x, 0.0f, rvo_safe_velocity.z);
+		const float safe_len = safe.length();
+		if (want.length_squared() > 0.0001f && safe_len > 0.0001f) {
+			const Vector3 want_dir = want.normalized();
+			const Vector3 safe_dir = safe / safe_len;
+			const float angle = std::acos(Math::clamp(want_dir.dot(safe_dir), -1.0f, 1.0f));
+			const float max_dev = Math::deg_to_rad(vehicle_avoid_max_deviation_deg);
+			if (angle > max_dev) {
+				const Vector3 limited_dir = want_dir.slerp(safe_dir, max_dev / angle).normalized();
+				const float excess = Math::clamp((angle - max_dev) / std::max(static_cast<float>(Math_PI) - max_dev, 0.01f), 0.0f, 1.0f);
+				target_vel = limited_dir * (safe_len * Math::lerp(1.0f, 0.4f, excess));
+			}
+		}
+	}
+
 	Vector3 hint_dir = (target_vel.length_squared() > 0.0001f) ? target_vel.normalized(): steered_dir;
 
 	_update_vehicle_hints(hint_dir, speed_scale);
@@ -892,6 +946,78 @@ float AdvancedAINavigator3D::_get_corner_speed_limit(const Vector3 &p_pos) const
 		from = to;
 	}
 	return allowed;
+}
+
+void AdvancedAINavigator3D::_apply_path_clearance(PackedVector3Array &p_path, const RID &p_map) {
+	if ((path_corner_clearance <= 0.01f && path_corner_rounding <= 0.01f) || p_path.size() < 3) {
+		return;
+	}
+
+	// Path points and their link metadata are matched by index, so leave paths that use NavigationLink3D alone.
+	if (query_result.is_valid()) {
+		PackedInt32Array types = query_result->get_path_types();
+		for (int64_t i = 0; i < types.size(); ++i) {
+			if (types[i] == NavigationPathQueryResult3D::PATH_SEGMENT_TYPE_LINK) {
+				return;
+			}
+		}
+	}
+
+	NavigationServer3D *nav = NavigationServer3D::get_singleton();
+	PackedVector3Array out;
+	out.push_back(p_path[0]);
+
+	for (int64_t i = 1; i + 1 < p_path.size(); ++i) {
+		const Vector3 prev = p_path[i - 1];
+		const Vector3 v = p_path[i];
+		const Vector3 next = p_path[i + 1];
+
+		Vector3 d1 = v - prev;
+		Vector3 d2 = next - v;
+		d1.y = 0.0f;
+		d2.y = 0.0f;
+		const float l1 = d1.length();
+		const float l2 = d2.length();
+		if (l1 < 0.001f || l2 < 0.001f) {
+			out.push_back(v);
+			continue;
+		}
+		d1 /= l1;
+		d2 /= l2;
+
+		const float angle = std::acos(Math::clamp(d1.dot(d2), -1.0f, 1.0f));
+		if (angle < 0.12f) { // practically straight
+			out.push_back(v);
+			continue;
+		}
+
+		// 1) The funnel path touches the obstacle corner. Push the corner to the OUTSIDE of the turn, back onto the navmesh.
+		Vector3 corner = v;
+		if (path_corner_clearance > 0.01f) {
+			Vector3 inward = d2 - d1; // points toward the inside of the turn (where the obstacle is)
+			if (inward.length_squared() > 0.0001f) {
+				inward = inward.normalized();
+				const float strength = std::min(angle / 0.785f, 1.0f); // full push from a 45 degree turn
+				Vector3 pushed = v - inward * (path_corner_clearance * strength);
+				if (nav && p_map.is_valid()) {
+					pushed = nav->map_get_closest_point(p_map, pushed);
+				}
+				corner = pushed;
+			}
+		}
+
+		// 2) Round the corner so the vehicle gets a smooth arc instead of a kink.
+		if (path_corner_rounding > 0.01f) {
+			const float r = std::min(path_corner_rounding, std::min(l1, l2) * 0.45f);
+			out.push_back(corner - d1 * r);
+			out.push_back(corner + d2 * r);
+		} else {
+			out.push_back(corner);
+		}
+	}
+
+	out.push_back(p_path[p_path.size() - 1]);
+	p_path = out;
 }
 
 void AdvancedAINavigator3D::_notify_path_failed(float p_gap) {
